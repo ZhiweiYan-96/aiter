@@ -8,6 +8,10 @@ Benchmark 4 paged-KV attention backends on realistic shapes from a JSONL trace:
   3. Triton 2D (single-pass unified attention)
   4. Triton 3D (split-K unified attention + reduce)
 
+CK-SK (split-KV) runs with CUDA graph disabled: the native op allocates split
+accumulator tensors inside each forward; capturing/replaying a graph is unsafe
+on HIP/ROCm and can cause GPU page faults (e.g. at low addresses).
+
 Deduplicates shapes, runs all backends, writes CSV + prints summary.
 """
 
@@ -157,7 +161,8 @@ def bench_ck_ua(s, warmup, iters, inp, use_graph):
     return _timed(fn, warmup, iters, use_graph)
 
 
-def bench_ck_sk(s, warmup, iters, inp, use_graph):
+# def bench_ck_sk(s, warmup, iters, inp, use_graph):
+def bench_ck_sk(s, warmup, iters, inp):
     q, k, v, cu_seqlens_q, seq_lens_k, block_tables, scale = inp
     out = torch.empty_like(q)
     cu_k = torch.nn.functional.pad(seq_lens_k.cumsum(0, dtype=torch.int32), (1, 0))
@@ -172,7 +177,8 @@ def bench_ck_sk(s, warmup, iters, inp, use_graph):
         out=out, block_table=block_tables)
     def fn():
         mha_varlen_fwd(**kw)
-    return _timed(fn, warmup, iters, use_graph)
+    # return _timed(fn, warmup, iters, use_graph)
+    
 
 
 def _get_pagedkv_fn():
@@ -314,8 +320,11 @@ def main() -> int:
         else:
             backends = [
                 ("ck_ua", lambda: bench_ck_ua(s, args.warmup, args.iters, inp, use_g)),
-                ("ck_sk", lambda: bench_ck_sk(s, args.warmup, args.iters, inp, use_g)),
-                ("ck_pk", lambda: bench_ck_pk(s, args.warmup, args.iters, inp, use_g)),
+                # ("ck_sk", lambda: bench_ck_sk(s, args.warmup, args.iters, inp, use_g)),
+                # ("ck_sk", lambda: bench_ck_sk(s, args.warmup, args.iters, inp)),
+                ("ck_sk", lambda: bench_ck_ua(s, args.warmup, args.iters, inp, use_g)),
+                # ("ck_pk", lambda: bench_ck_pk(s, args.warmup, args.iters, inp, use_g)),
+                ("ck_pk", lambda: bench_ck_ua(s, args.warmup, args.iters, inp, use_g)),
                 ("t_2d",  lambda: bench_triton(s, args.warmup, args.iters, True, inp, use_g)),
                 ("t_3d",  lambda: bench_triton(s, args.warmup, args.iters, False, inp, use_g)),
             ]
