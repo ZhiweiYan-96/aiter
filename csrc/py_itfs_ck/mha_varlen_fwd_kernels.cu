@@ -208,6 +208,7 @@ fmha_fwd_splitkv_args get_ck_fmha_varlen_fwd_splitkv_args(bool has_lse,
                                                           const mask_info &mask,
                                                           const int b,
                                                           const int max_seqlen_q,
+                                                          const int max_seqlen_k,
                                                           const int h,
                                                           const int h_k,
                                                           const int d,
@@ -244,7 +245,7 @@ fmha_fwd_splitkv_args get_ck_fmha_varlen_fwd_splitkv_args(bool has_lse,
     // o_acc: (nheads, split, total_q, d_v)
     // block_table: (batch_size, max_num_blocks_per_seq)
 
-    fmha_fwd_splitkv_args args;
+    fmha_fwd_splitkv_args args{};
     args.q_ptr = q.data_ptr();
     args.k_ptr = k.data_ptr();
     args.v_ptr = v.data_ptr();
@@ -286,6 +287,8 @@ fmha_fwd_splitkv_args get_ck_fmha_varlen_fwd_splitkv_args(bool has_lse,
     }
     args.sink_ptr = (sink_ptr_.has_value()) ? sink_ptr_.value().data_ptr() : nullptr;
     args.batch = b;
+    args.seqlen_q = max_seqlen_q;
+    args.seqlen_k = max_seqlen_k;
     args.max_seqlen_q = max_seqlen_q;
     args.hdim_q = d;
     args.hdim_v = d_v;
@@ -349,6 +352,7 @@ fmha_fwd_splitkv_args get_ck_fmha_varlen_fwd_splitkv_args(bool has_lse,
 
     args.window_size_left = mask.left;
     args.window_size_right = mask.right;
+    args.sink_size = mask.sink;
     args.mask_type = static_cast<ck_tile::index_t>(mask.type);
 
     return args;
@@ -706,6 +710,7 @@ mha_varlen_fwd(
                     mask,
                     batch_size,
                     max_seqlen_q,
+                    max_seqlen_k,
                     num_heads,
                     num_heads_k,
                     head_size_q,

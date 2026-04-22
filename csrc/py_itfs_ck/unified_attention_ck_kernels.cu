@@ -92,7 +92,7 @@ void unified_attention_fwd(
     // Pure decode: num_tokens == num_seqs → every seq has exactly 1 token.
     // Otherwise: use num_tokens as conservative upper bound (forces medium tier
     // which handles any seqlen_q correctly via 1D grid with Q tile iteration).
-    args.max_seqlen_q = (num_tokens == num_seqs) ? 1 : num_tokens;
+    //args.max_seqlen_q = (num_tokens == num_seqs) ? 1 : num_tokens;
 
     auto [launched, elapsed] = ck_tile::unified_attention(args, {stream});
     TORCH_CHECK(launched,

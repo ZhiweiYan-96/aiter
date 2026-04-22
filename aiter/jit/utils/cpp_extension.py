@@ -926,6 +926,15 @@ def include_paths(cuda: bool = False) -> List[str]:
     if cuda and IS_HIP_EXTENSION:
         paths.append(os.path.join(lib_include, "THH"))
         paths.append(_join_rocm_home("include"))
+        # torch/headeronly/util/complex.h includes <thrust/complex.h> under __HIPCC__; rocThrust
+        # normally lives under $ROCM/include. Allow override for nonstandard layouts or a manual clone.
+        for env_key in ("ROCTHRUST_PATH", "ROCTHRUST_INCLUDE", "ROCTHRUST_ROOT"):
+            extra = os.environ.get(env_key)
+            if extra and os.path.isdir(
+                os.path.join(extra, "thrust")
+            ) and os.path.isfile(os.path.join(extra, "thrust", "complex.h")):
+                paths.append(extra)
+                break
     return paths
 
 
