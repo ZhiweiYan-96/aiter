@@ -1020,8 +1020,8 @@ class FmoeTuner(TunerCommon):
                 w2_qt_shffle_flydsl,  # 17
                 w1_scale_flydsl,  # 18
                 w2_scale_flydsl,  # 19
-                a1_qt_fp8_cast,  # 20 — fp8-cast input for _fp8 FlyDSL variant
-                None,  # 21 — None placeholder (a1_scale=None for a8w4 torch ref)
+                a1_qt_fp8_cast,  # 20 -- fp8-cast input for _fp8 FlyDSL variant
+                None,  # 21 -- None placeholder (a1_scale=None for a8w4 torch ref)
                 (
                     torch.clamp(
                         torch.randn(
@@ -1037,10 +1037,10 @@ class FmoeTuner(TunerCommon):
                         and dtype in [dtypes.bf16, dtypes.fp16]
                     )
                     else None
-                ),  # 22 — bias for stage1 (a8w4 only)
+                ),  # 22 -- bias for stage1 (a8w4 only)
             )
         elif stage == 2:
-            # a8w4: a1_scale is dummy non-None → torch_moe_stage1's per_1x32
+            # a8w4: a1_scale is dummy non-None -> torch_moe_stage1's per_1x32
             # branch would call mxfp4_to_f32(bf16), pass None to take a16w4 path.
             ref_a1_scale = (
                 None
@@ -1103,7 +1103,7 @@ class FmoeTuner(TunerCommon):
                 sorted_weights = None
 
             return (
-                a2_qt,  # 0  — fp8 for FlyDSL (a8w4), fp4x2 for a4w4
+                a2_qt,  # 0  -- fp8 for FlyDSL (a8w4), fp4x2 for a4w4
                 w1_qt_shffle_ck,  # 1
                 w2_qt_shffle_ck,  # 2
                 a2_scale,  # 3
@@ -1123,8 +1123,8 @@ class FmoeTuner(TunerCommon):
                 w2_qt_shffle_flydsl,  # 17
                 w1_scale_flydsl,  # 18
                 w2_scale_flydsl,  # 19
-                ref1_bf16,  # 20 — bf16 stage1 output for torch ref (a8w4)
-                None,  # 21 — None placeholder (a2_scale=None for a8w4 torch ref)
+                ref1_bf16,  # 20 -- bf16 stage1 output for torch ref (a8w4)
+                None,  # 21 -- None placeholder (a2_scale=None for a8w4 torch ref)
                 (
                     torch.clamp(
                         torch.randn((expert, model_dim), dtype=dtype, device=device),
@@ -1138,7 +1138,7 @@ class FmoeTuner(TunerCommon):
                         and dtype in [dtypes.bf16, dtypes.fp16]
                     )
                     else None
-                ),  # 22 — bias for stage2 (a8w4 only)
+                ),  # 22 -- bias for stage2 (a8w4 only)
             )
 
     @staticmethod
@@ -1903,7 +1903,7 @@ class FmoeTuner(TunerCommon):
         )
         for blockM in blockMs:
             # per_1x32 + fp4x2 is a8w4 (MX-FP8 act + MX-FP4 weight); no ASM kernel exists
-            # for this combo — the pertokenFp8 CSV only covers per_Token quant.
+            # for this combo -- the pertokenFp8 CSV only covers per_Token quant.
             if (
                 use_g1u1
                 and q_dtype_w != torch.int4
@@ -2321,8 +2321,11 @@ class FmoeTuner(TunerCommon):
 
                 # (kernel_name, kparams, is_fp4, is_fp8)
                 # out_dtype encodes fused quant type: "fp4" or "fp8"
-                #   a8w4 (a_dtype_str="fp8"): stage2 expects fp8 activations → out_dtype="fp8"
-                #   a4w4 (a_dtype_str="fp4"): stage2 expects fp4 activations → out_dtype="fp4"
+                #   a8w4 (a_dtype_str="fp8"): stage2 expects fp8 activations -> out_dtype="fp8"
+                #   a4w4 (a_dtype_str="fp4"): stage2 expects fp4 activations -> out_dtype="fp4"
+                s1_tile_m = kparams["tile_m"]
+                if s1_tile_m != blockM:
+                    continue
                 if a_dtype_str == "fp8":
                     fp8_params = {
                         **kparams,
@@ -2511,7 +2514,12 @@ class FmoeTuner(TunerCommon):
             q_type = QuantType.per_1x128 if q_type == QuantType.per_128x128 else q_type
             use_g1u1 = bool(row["use_g1u1"])
             doweight_stage1 = bool(row["doweight_stage1"])
-            shape_str = f"({token}, {model_dim}, {inter_dim}, E={expert}, topk={topk})"
+            shape_str = (
+                f"({token}, {model_dim}, {inter_dim}, E={expert}, topk={topk}, "
+                f"{row['act_type']}, {row['dtype']}, {row['q_dtype_a']}, "
+                f"{row['q_dtype_w']}, {row['q_type']}, g1u1={use_g1u1}, "
+                f"dw_s1={doweight_stage1})"
+            )
             kernel_us = None
             if "us" in row and pd.notna(row["us"]):
                 try:
@@ -2663,8 +2671,15 @@ class FmoeTuner(TunerCommon):
                     quant_type=q_type,
                     doweight_stage1=doweight_stage1,
                 )
-                err_ratio = checkAllclose(out, ref, msg=f"run_config {shape_str}")
-                status = "ok" if err_ratio <= args.errRatio else "mismatch"
+                if out.count_nonzero() == 0 and ref.count_nonzero() > 0:
+                    status = "error:output is all zeros (kernel produced no output)"
+                    err_ratio = 1.0
+                else:
+                    err_ratio = checkAllclose(out, ref, msg=f"run_config {shape_str}")
+                    if err_ratio <= args.errRatio:
+                        status = "ok"
+                    else:
+                        status = f"mismatch:err_ratio={err_ratio:.4f}(>{args.errRatio})"
                 results.append(
                     {
                         "shape": shape_str,
@@ -2682,6 +2697,8 @@ class FmoeTuner(TunerCommon):
                         "status": f"error:{e}",
                     }
                 )
+            finally:
+                torch.cuda.empty_cache()
         return results
 
     def tune(
